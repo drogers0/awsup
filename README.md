@@ -75,7 +75,7 @@ Verify the download against `checksums.txt` on the releases page.
 
 ### `awsup request`
 
-Submit an elevated-access request. All flags are optional — you'll be prompted for any that are omitted. When any value was prompted for, `awsup` prints the equivalent non-interactive command (with `--yes`) to stderr before submitting, so you can reuse it.
+Submit an elevated-access request. All flags are optional — you'll be prompted for any that are omitted. After any prompt, the equivalent non-interactive command is printed to stderr.
 
 ```sh
 awsup request \
@@ -92,9 +92,7 @@ Flags:
 | Flag | Description |
 |------|-------------|
 | `--account <id\|name>` | AWS account ID or display name |
-| `--account-name <name>` | Account display name (direct-grant accounts only; skips the prompt) |
 | `--role <name\|arn>` | Permission set name or ARN |
-| `--role-name <name>` | Permission set display name (direct-grant accounts only) |
 | `--duration <hours>` | Duration in hours |
 | `--justification <text>` | Business reason |
 | `--ticket <ref>` | Ticket reference |
