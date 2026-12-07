@@ -495,6 +495,21 @@ func TestRequest_AllFlagsResolveNames(t *testing.T) {
 	}
 }
 
+func TestRequest_PromptedValuesPrintNonInteractiveCommand(t *testing.T) {
+	rs := newRequestServer(t, "123456789012", "Production",
+		"arn:aws:sso:::permissionSet/ssoins/ps-abc", "ReadOnly")
+	env := setupRequestEnv(t, t.TempDir(), rs.srv.URL, "test-client", "us-east-1_pool")
+
+	_, stderr, code := runBinEnvInput(env, "4\nit's fine\n", "request", "--yes")
+	if code != 0 {
+		t.Fatalf("exit %d\nstderr: %s", code, stderr)
+	}
+	want := `awsup request --account 123456789012 --role ReadOnly --duration 4 --justification 'it'\''s fine' --yes`
+	if !strings.Contains(stderr, want) {
+		t.Errorf("expected %q in stderr, got: %s", want, stderr)
+	}
+}
+
 func TestRequest_AllFlagsRejectUnknownAccount(t *testing.T) {
 	home := t.TempDir()
 	rs := newRequestServer(t, "123456789012", "Production",

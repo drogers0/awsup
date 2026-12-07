@@ -97,7 +97,7 @@ has no account equivalent at all.
 Debug: realtime entitlements: unauthorized: connection_error
 Accounts: (not discoverable — provide --account <id> to request)
 Permission sets:
-  arn:aws:sso:::permissionSet/ssoins-.../ps-ZZZZ
+  arn:aws:sso:::permissionSet/ssoins-XXXX/ps-ZZZZ
   ...
 
 # working (fresh access token)
@@ -105,7 +105,7 @@ Accounts:
   ExampleAccount (123456789012)
   ...
 Permission sets:
-  ExamplePowerUser (arn:aws:sso:::permissionSet/ssoins-.../ps-YYYY)
+  ExamplePowerUser (arn:aws:sso:::permissionSet/ssoins-XXXX/ps-YYYY)
   ...
 ```
 
@@ -152,7 +152,7 @@ resolves correctly.
 **What happens:** The `getMgmtPermissions` query returns:
 ```graphql
 { getMgmtPermissions { permissions } }
-# permissions: ["arn:aws:sso:::permissionSet/ssoins-.../ps-ZZZZ...", ...]
+# permissions: ["arn:aws:sso:::permissionSet/ssoins-XXXX/ps-ZZZZ", ...]
 ```
 It is a flat `[String]` array of ARNs — no names. The Go code creates
 `Permission{Name: arn, ID: arn}` for each entry, so both fields are the ARN string.
@@ -166,7 +166,7 @@ entry in the ARN list it looks up a matching entry in the realtime list by ID, a
 replaces the ARN-as-name with the real display name. Entries that appear only in the
 realtime list are appended. This produces the enriched output:
 ```
-ExamplePowerUser (arn:aws:sso:::permissionSet/ssoins-.../ps-YYYY)
+ExamplePowerUser (arn:aws:sso:::permissionSet/ssoins-XXXX/ps-YYYY)
 ```
 
 **How `--role` matching works:** When `--role` is provided and realtime is working,
@@ -177,7 +177,7 @@ nothing and is passed through verbatim, which causes `validateRequest` to fail.
 
 **Workaround:** Fix the cache (pitfall #5), or use the full ARN:
 ```sh
-awsup request --role arn:aws:sso:::permissionSet/ssoins-.../ps-YYYY ...
+awsup request --role arn:aws:sso:::permissionSet/ssoins-XXXX/ps-YYYY ...
 ```
 
 ---

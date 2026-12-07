@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -212,10 +213,13 @@ var stdinReader = bufio.NewReader(os.Stdin)
 // Tests replace this; callers must not use t.Parallel() — package-level mutation.
 var getRealtimeEntitlements = policy.GetOnPublishPolicyEntitlements
 
+var promptCount int
+
 // promptLine reads a line from stdin and reports whether stdin was open.
 // Returns ("", false) on EOF / closed stdin so callers can distinguish that
 // from a user pressing Enter on an empty line.
 func promptLine(msg string) (string, bool) {
+	promptCount++
 	fmt.Print(msg)
 	line, err := stdinReader.ReadString('\n')
 	if err != nil && line == "" {
@@ -428,6 +432,15 @@ type requestFlags struct {
 	jsonOut           bool
 }
 
+var shellSafe = regexp.MustCompile(`^[A-Za-z0-9_./:@,+-]+$`)
+
+func shellQuote(s string) string {
+	if shellSafe.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 func runRequest(profile string, args []string) {
 	fs := flag.NewFlagSet("request", flag.ContinueOnError)
 	var (
@@ -492,6 +505,7 @@ Flags:
 // instead of calling os.Exit, so tests can drive it directly. The wrapper
 // (runRequest) maps the returned error to a process exit code via exitCodeFor.
 func requestOrchestrator(ctx context.Context, cfg *config.Config, tokens *tokencache.Cache, flags requestFlags) error {
+	startPrompts := promptCount
 	client := newAuthenticatedClient(cfg, tokens)
 
 	sett, err := settings.Get(ctx, client)
@@ -642,6 +656,28 @@ func requestOrchestrator(ctx context.Context, cfg *config.Config, tokens *tokenc
 	if vData.ValidateRequest != nil && !vData.ValidateRequest.Valid {
 		fmt.Fprintf(os.Stderr, "Error: request not valid: %s\n", vData.ValidateRequest.Reason)
 		return errRequestNotValid
+	}
+
+	if promptCount > startPrompts {
+		role := roleName
+		if role == "" {
+			role = roleID
+		}
+		cmd := "awsup"
+		if cfg.Profile != "default" {
+			cmd += " --profile " + shellQuote(cfg.Profile)
+		}
+		cmd += " request"
+		for _, kv := range [][2]string{{"--account", accountID}, {"--role", role}, {"--duration", durationStr},
+			{"--justification", justification}, {"--ticket", ticket}, {"--start", flags.startFlag}} {
+			if kv[1] != "" {
+				cmd += " " + kv[0] + " " + shellQuote(kv[1])
+			}
+		}
+		if flags.jsonOut {
+			cmd += " --json"
+		}
+		fmt.Fprintf(os.Stderr, "\nNon-interactive equivalent:\n  %s --yes\n", cmd)
 	}
 
 	if !flags.yes {

@@ -75,7 +75,7 @@ Verify the download against `checksums.txt` on the releases page.
 
 ### `awsup request`
 
-Submit an elevated-access request. All flags are optional — you'll be prompted for any that are omitted.
+Submit an elevated-access request. All flags are optional — you'll be prompted for any that are omitted. After any prompt, the equivalent non-interactive command is printed to stderr.
 
 ```sh
 awsup request \
