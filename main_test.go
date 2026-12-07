@@ -455,7 +455,7 @@ func setupRequestEnv(t *testing.T, home, serverURL, clientID, poolID string) []s
 	if err := os.WriteFile(filepath.Join(cfgDir, "default.credentials"), cacheBytes, 0600); err != nil {
 		t.Fatal(err)
 	}
-	return []string{"HOME=" + home}
+	return []string{"HOME=" + home, "AWSUP_PROFILE="}
 }
 
 func TestRequest_AllFlagsResolveNames(t *testing.T) {
@@ -492,6 +492,230 @@ func TestRequest_AllFlagsResolveNames(t *testing.T) {
 	}
 	if got := rs.createdInput["role"]; got != "ReadOnly" {
 		t.Errorf("role: got %v, want ReadOnly", got)
+	}
+}
+
+func TestRequestFlagsCommand(t *testing.T) {
+	cases := []struct {
+		name    string
+		profile string
+		f       requestFlags
+		want    string
+	}{
+		{
+			name:    "no profile, plain values",
+			profile: "",
+			f:       requestFlags{accountFlag: "123456789012", roleFlag: "ReadOnly", durationFlag: "2", justificationFlag: "deploy", yes: true},
+			want:    "awsup request --account 123456789012 --role ReadOnly --duration 2 --justification deploy --yes",
+		},
+		{
+			name:    "profile, quoting, optional flags",
+			profile: "prod",
+			f: requestFlags{accountFlag: "123456789012", accountNameFlag: "Example Account", roleFlag: "arn:aws:sso:::permissionSet/ssoins/ps-abc",
+				roleNameFlag: "ReadOnly", durationFlag: "1", justificationFlag: "it's broken", ticketFlag: "T-1",
+				startFlag: "2026-01-01T00:00:00Z", yes: true, jsonOut: true},
+			want: `awsup --profile prod request --account 123456789012 --account-name 'Example Account' --role arn:aws:sso:::permissionSet/ssoins/ps-abc --role-name ReadOnly --duration 1 --justification 'it'\''s broken' --ticket T-1 --start 2026-01-01T00:00:00Z --yes --json`,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := c.f.command(c.profile); got != c.want {
+				t.Errorf("got  %s\nwant %s", got, c.want)
+			}
+		})
+	}
+}
+
+func TestHintProfile(t *testing.T) {
+	t.Setenv("AWSUP_PROFILE", "")
+	if got := hintProfile("default"); got != "" {
+		t.Errorf("default, env unset: got %q, want omitted", got)
+	}
+	if got := hintProfile("prod"); got != "prod" {
+		t.Errorf("prod: got %q", got)
+	}
+	t.Setenv("AWSUP_PROFILE", "prod")
+	if got := hintProfile("default"); got != "default" {
+		t.Errorf("default with AWSUP_PROFILE set: got %q, want default", got)
+	}
+}
+
+func TestShellQuote(t *testing.T) {
+	cases := map[string]string{
+		"":              "''",
+		"plain-1.2_x":   "plain-1.2_x",
+		"a@b,c%d+e:f/g": "a@b,c%d+e:f/g",
+		"=hotfix":       "'=hotfix'",
+		"a b":           "'a b'",
+		"it's":          `'it'\''s'`,
+		"$HOME":         "'$HOME'",
+		"café":          "'café'",
+	}
+	for in, want := range cases {
+		if got := shellQuote(in); got != want {
+			t.Errorf("shellQuote(%q) = %s, want %s", in, got, want)
+		}
+	}
+}
+
+// hintLine extracts the printed non-interactive command from stderr.
+func hintLine(t *testing.T, stderr string) string {
+	t.Helper()
+	_, rest, found := strings.Cut(stderr, "Non-interactive equivalent:\n")
+	if !found {
+		t.Fatalf("no hint in stderr: %s", stderr)
+	}
+	return strings.TrimSpace(strings.SplitN(rest, "\n", 2)[0])
+}
+
+func TestRequest_PromptedValuesPrintNonInteractiveCommand(t *testing.T) {
+	home := t.TempDir()
+	rs := newRequestServer(t, "123456789012", "Production",
+		"arn:aws:sso:::permissionSet/ssoins/ps-abc", "ReadOnly")
+	env := setupRequestEnv(t, home, rs.srv.URL, "test-client", "us-east-1_pool")
+
+	stdout, stderr, code := runBinEnvInput(env, "4\nfix-prod\n", "request", "--yes")
+	if code != 0 {
+		t.Fatalf("exit %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+	}
+	want := "awsup request --account 123456789012 --role ReadOnly --duration 4 --justification fix-prod --yes"
+	line := hintLine(t, stderr)
+	if line != want {
+		t.Fatalf("hint:\ngot  %s\nwant %s", line, want)
+	}
+	rs.mu.Lock()
+	first := rs.createdInput
+	rs.mu.Unlock()
+
+	// Hint values are unquoted here, so splitting on spaces matches the shell.
+	_, replayErr, code := runBinEnvInput(env, "", strings.Fields(line)[1:]...)
+	if code != 0 {
+		t.Fatalf("replay exit %d\nstderr: %s", code, replayErr)
+	}
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	for _, k := range []string{"accountId", "accountName", "role", "roleId"} {
+		if rs.createdInput[k] != first[k] {
+			t.Errorf("replay %s: got %v, want %v", k, rs.createdInput[k], first[k])
+		}
+	}
+}
+
+func TestRequest_NoPromptNoHint(t *testing.T) {
+	home := t.TempDir()
+	rs := newRequestServer(t, "123456789012", "Production",
+		"arn:aws:sso:::permissionSet/ssoins/ps-abc", "ReadOnly")
+	env := setupRequestEnv(t, home, rs.srv.URL, "test-client", "us-east-1_pool")
+
+	// Account and role omitted but auto-selected (single choice): no prompt, no hint.
+	_, stderr, code := runBinEnv(env, "request", "--duration", "4", "--justification", "x", "--yes")
+	if code != 0 {
+		t.Fatalf("exit %d\nstderr: %s", code, stderr)
+	}
+	if strings.Contains(stderr, "Non-interactive equivalent") {
+		t.Errorf("unexpected hint without a prompt: %s", stderr)
+	}
+}
+
+func TestRequest_GroupPolicyWarnsOnDisplayNameFlags(t *testing.T) {
+	home := t.TempDir()
+	rs := newRequestServer(t, "123456789012", "Production",
+		"arn:aws:sso:::permissionSet/ssoins/ps-abc", "ReadOnly")
+	env := setupRequestEnv(t, home, rs.srv.URL, "test-client", "us-east-1_pool")
+
+	_, stderr, code := runBinEnv(env, "request", "--account-name", "Other",
+		"--duration", "4", "--justification", "x", "--yes")
+	if code != 0 {
+		t.Fatalf("exit %d\nstderr: %s", code, stderr)
+	}
+	if !strings.Contains(stderr, "apply only to direct-grant accounts") {
+		t.Errorf("expected warning, got: %s", stderr)
+	}
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	if got := rs.createdInput["accountName"]; got != "Production" {
+		t.Errorf("accountName: got %v, want policy name Production", got)
+	}
+}
+
+// TestRequestDirectGrant_HintReplaysWithoutPrompts captures the hint from a
+// direct-grant run whose names came from realtime discovery, then replays it
+// with closed stdin; raw IDs skip realtime, so names must come from flags.
+func TestRequestDirectGrant_HintReplaysWithoutPrompts(t *testing.T) {
+	t.Setenv("AWSUP_PROFILE", "")
+	const roleARN = "arn:aws:sso:::permissionSet/ssoins/ps-abc"
+	orig := getRealtimeEntitlements
+	t.Cleanup(func() { getRealtimeEntitlements = orig })
+	getRealtimeEntitlements = func(ctx context.Context, c *appsync.Client, uid string, gids []string) (*policy.Policy, error) {
+		return &policy.Policy{
+			Accounts:    []policy.Account{{ID: "123456789012", Name: "Production"}},
+			Permissions: []policy.Permission{{ID: roleARN, Name: "ReadOnly"}},
+		}, nil
+	}
+	origStdin := stdinReader
+	t.Cleanup(func() { stdinReader = origStdin })
+	stdinReader = bufio.NewReader(strings.NewReader("1\n"))
+	rs := newDirectGrantServer(t)
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	origStderr := os.Stderr
+	t.Cleanup(func() { os.Stderr = origStderr; w.Close(); r.Close() })
+	os.Stderr = w
+	captured := make(chan string)
+	go func() {
+		b, _ := io.ReadAll(r)
+		captured <- string(b)
+	}()
+	flags := orchestratorTestFlags("", "")
+	flags.durationFlag = ""
+	err = requestOrchestrator(context.Background(), orchestratorTestCfg(rs.srv.URL), orchestratorTestTokens(), flags)
+	os.Stderr = origStderr
+	w.Close()
+	stderr := <-captured
+	if err != nil {
+		t.Fatalf("orchestrator: %v\nstderr: %s", err, stderr)
+	}
+
+	line := hintLine(t, stderr)
+	want := "awsup request --account 123456789012 --account-name Production --role " + roleARN + " --role-name ReadOnly --duration 1 --justification test --yes"
+	if line != want {
+		t.Fatalf("hint:\ngot  %s\nwant %s", line, want)
+	}
+	rs.mu.Lock()
+	first := rs.createdInput
+	rs.mu.Unlock()
+
+	env := setupRequestEnv(t, t.TempDir(), rs.srv.URL, "test-client", "us-east-1_pool")
+	stdout, replayErr, code := runBinEnvInput(env, "", strings.Fields(line)[1:]...)
+	if code != 0 {
+		t.Fatalf("replay exit %d\nstdout: %s\nstderr: %s", code, stdout, replayErr)
+	}
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	for _, k := range []string{"accountId", "accountName", "role", "roleId", "duration", "justification"} {
+		if rs.createdInput[k] != first[k] {
+			t.Errorf("replay %s: got %v, want %v", k, rs.createdInput[k], first[k])
+		}
+	}
+}
+
+func TestRequestDirectGrant_DisplayNamePromptAloneTriggersHint(t *testing.T) {
+	home := t.TempDir()
+	rs := newDirectGrantServer(t)
+	env := setupRequestEnv(t, home, rs.srv.URL, "test-client", "us-east-1_pool")
+
+	_, stderr, code := runBinEnvInput(env, "Prod\n", "request",
+		"--account", "123456789012", "--role", "arn:aws:sso:::permissionSet/ssoins/ps-abc",
+		"--duration", "4", "--justification", "x", "--yes")
+	if code != 0 {
+		t.Fatalf("exit %d\nstderr: %s", code, stderr)
+	}
+	want := "awsup request --account 123456789012 --account-name Prod --role arn:aws:sso:::permissionSet/ssoins/ps-abc --duration 4 --justification x --yes"
+	if got := hintLine(t, stderr); got != want {
+		t.Errorf("hint:\ngot  %s\nwant %s", got, want)
 	}
 }
 
@@ -567,6 +791,7 @@ func TestRequestDirectFallback_FlagsCompleteSkipsRealtime(t *testing.T) {
 // (via the AppSync client) and FrontendURL (for the success-print suffix).
 func orchestratorTestCfg(appsyncURL string) *config.Config {
 	return &config.Config{
+		Profile:         "default",
 		AppSyncEndpoint: appsyncURL,
 		FrontendURL:     appsyncURL,
 		AppClientID:     "test-client",

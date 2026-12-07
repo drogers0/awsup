@@ -212,10 +212,14 @@ var stdinReader = bufio.NewReader(os.Stdin)
 // Tests replace this; callers must not use t.Parallel() — package-level mutation.
 var getRealtimeEntitlements = policy.GetOnPublishPolicyEntitlements
 
+// promptCount is compared before/after, so tests need not reset it.
+var promptCount int
+
 // promptLine reads a line from stdin and reports whether stdin was open.
 // Returns ("", false) on EOF / closed stdin so callers can distinguish that
 // from a user pressing Enter on an empty line.
 func promptLine(msg string) (string, bool) {
+	promptCount++
 	fmt.Print(msg)
 	line, err := stdinReader.ReadString('\n')
 	if err != nil && line == "" {
@@ -419,7 +423,9 @@ func exitCodeFor(err error) int {
 
 type requestFlags struct {
 	accountFlag       string
+	accountNameFlag   string
 	roleFlag          string
+	roleNameFlag      string
 	durationFlag      string
 	justificationFlag string
 	ticketFlag        string
@@ -428,11 +434,63 @@ type requestFlags struct {
 	jsonOut           bool
 }
 
+// command renders f as an `awsup request` invocation; an empty profile is omitted.
+func (f requestFlags) command(profile string) string {
+	args := []string{"awsup"}
+	if profile != "" {
+		args = append(args, "--profile", shellQuote(profile))
+	}
+	args = append(args, "request")
+	for _, kv := range [][2]string{
+		{"--account", f.accountFlag},
+		{"--account-name", f.accountNameFlag},
+		{"--role", f.roleFlag},
+		{"--role-name", f.roleNameFlag},
+		{"--duration", f.durationFlag},
+		{"--justification", f.justificationFlag},
+		{"--ticket", f.ticketFlag},
+		{"--start", f.startFlag},
+	} {
+		if kv[1] != "" {
+			args = append(args, kv[0], shellQuote(kv[1]))
+		}
+	}
+	if f.yes {
+		args = append(args, "--yes")
+	}
+	if f.jsonOut {
+		args = append(args, "--json")
+	}
+	return strings.Join(args, " ")
+}
+
+// hintProfile returns the --profile value to emit, or "" to omit it. An
+// exported AWSUP_PROFILE would otherwise redirect "default" when pasted.
+func hintProfile(profile string) string {
+	if profile == "default" && os.Getenv("AWSUP_PROFILE") == "" {
+		return ""
+	}
+	return profile
+}
+
+func shellQuote(s string) string {
+	safe := s != "" && strings.IndexFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+			strings.ContainsRune("-_./:@%+,", r))
+	}) < 0
+	if safe {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 func runRequest(profile string, args []string) {
 	fs := flag.NewFlagSet("request", flag.ContinueOnError)
 	var (
 		accountFlag       = fs.String("account", "", "AWS account ID or display name")
+		accountNameFlag   = fs.String("account-name", "", "Account display name, skips its prompt (direct-grant accounts only)")
 		roleFlag          = fs.String("role", "", "Permission set name or ARN")
+		roleNameFlag      = fs.String("role-name", "", "Permission set display name (direct-grant accounts only)")
 		durationFlag      = fs.String("duration", "", "Duration in hours")
 		justificationFlag = fs.String("justification", "", "Business reason")
 		ticketFlag        = fs.String("ticket", "", "Ticket reference")
@@ -445,7 +503,9 @@ func runRequest(profile string, args []string) {
 
 Flags:
   --account <id|name>       AWS account ID or display name
+  --account-name <name>     Account display name, skips its prompt (direct-grant only)
   --role <name|arn>         Permission set name or ARN
+  --role-name <name>        Permission set display name (direct-grant only)
   --duration <hours>        Duration in hours
   --justification <text>    Business reason
   --ticket <ref>            Ticket reference
@@ -459,7 +519,9 @@ Flags:
 	tokens := mustGetTokens(cfg)
 	flags := requestFlags{
 		accountFlag:       *accountFlag,
+		accountNameFlag:   *accountNameFlag,
 		roleFlag:          *roleFlag,
+		roleNameFlag:      *roleNameFlag,
 		durationFlag:      *durationFlag,
 		justificationFlag: *justificationFlag,
 		ticketFlag:        *ticketFlag,
@@ -492,6 +554,7 @@ Flags:
 // instead of calling os.Exit, so tests can drive it directly. The wrapper
 // (runRequest) maps the returned error to a process exit code via exitCodeFor.
 func requestOrchestrator(ctx context.Context, cfg *config.Config, tokens *tokencache.Cache, flags requestFlags) error {
+	startPrompts := promptCount
 	client := newAuthenticatedClient(cfg, tokens)
 
 	sett, err := settings.Get(ctx, client)
@@ -544,6 +607,9 @@ func requestOrchestrator(ctx context.Context, cfg *config.Config, tokens *tokenc
 		if accountID == "" {
 			accountID = mustPromptLine("Enter AWS account ID: ")
 		}
+		if flags.accountNameFlag != "" {
+			accountName = flags.accountNameFlag
+		}
 		if accountName == "" {
 			label := mustPromptLine(fmt.Sprintf("Account display name [%s]: ", accountID))
 			if label == "" {
@@ -559,8 +625,14 @@ func requestOrchestrator(ctx context.Context, cfg *config.Config, tokens *tokenc
 		} else if roleName == "" {
 			roleName = roleID
 		}
+		if flags.roleNameFlag != "" {
+			roleName = flags.roleNameFlag
+		}
 	} else {
 		rtCancel() // group-policy user; cancel the (possibly running) subscription
+		if flags.accountNameFlag != "" || flags.roleNameFlag != "" {
+			fmt.Fprintln(os.Stderr, "Warning: --account-name and --role-name apply only to direct-grant accounts; using names from your policy")
+		}
 		if accountID == "" {
 			accountID, accountName = selectFromList("accounts", up.Policy.Accounts, accountKey)
 		} else {
@@ -642,6 +714,31 @@ func requestOrchestrator(ctx context.Context, cfg *config.Config, tokens *tokenc
 	if vData.ValidateRequest != nil && !vData.ValidateRequest.Valid {
 		fmt.Fprintf(os.Stderr, "Error: request not valid: %s\n", vData.ValidateRequest.Reason)
 		return errRequestNotValid
+	}
+
+	if promptCount > startPrompts {
+		resolved := requestFlags{
+			accountFlag:       accountID,
+			roleFlag:          roleName,
+			durationFlag:      durationStr,
+			justificationFlag: justification,
+			ticketFlag:        ticket,
+			startFlag:         flags.startFlag,
+			yes:               true,
+			jsonOut:           flags.jsonOut,
+		}
+		if up.Policy == nil {
+			// Direct-grant names come from realtime discovery, which may fail on a
+			// re-run; raw IDs plus explicit names replay without it.
+			resolved.accountNameFlag = accountName
+			resolved.roleFlag = roleID
+			if roleName != roleID || !looksLikeRawIDs(accountID, roleID) {
+				resolved.roleNameFlag = roleName
+			}
+		} else if roleName == "" {
+			resolved.roleFlag = roleID
+		}
+		fmt.Fprintf(os.Stderr, "\nNon-interactive equivalent:\n  %s\n", resolved.command(hintProfile(cfg.Profile)))
 	}
 
 	if !flags.yes {
