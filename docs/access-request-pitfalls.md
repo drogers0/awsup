@@ -97,15 +97,15 @@ has no account equivalent at all.
 Debug: realtime entitlements: unauthorized: connection_error
 Accounts: (not discoverable — provide --account <id> to request)
 Permission sets:
-  arn:aws:sso:::permissionSet/ssoins-.../ps-e1556f15cb90c33f
+  arn:aws:sso:::permissionSet/ssoins-XXXX/ps-ZZZZ
   ...
 
 # working (fresh access token)
 Accounts:
-  VU-Research-ISIS-ScopeLab (343084147688)
+  ExampleAccount (123456789012)
   ...
 Permission sets:
-  VU_PowerUserAccess (arn:aws:sso:::permissionSet/ssoins-.../ps-2f5c1ceaaf330741)
+  ExamplePowerUser (arn:aws:sso:::permissionSet/ssoins-XXXX/ps-YYYY)
   ...
 ```
 
@@ -142,7 +142,7 @@ against, so the raw flag string is passed straight through as both `accountId` a
 `accountName`. No format validation is done before the GraphQL call.
 
 **Workaround:** Always pass the 12-digit account ID when you are a direct-grant user
-without working realtime. With working realtime the display name (`VU-Research-ISIS-ScopeLab`)
+without working realtime. With working realtime the display name (`ExampleAccount`)
 resolves correctly.
 
 ---
@@ -152,7 +152,7 @@ resolves correctly.
 **What happens:** The `getMgmtPermissions` query returns:
 ```graphql
 { getMgmtPermissions { permissions } }
-# permissions: ["arn:aws:sso:::permissionSet/ssoins-.../ps-e1556f15...", ...]
+# permissions: ["arn:aws:sso:::permissionSet/ssoins-XXXX/ps-ZZZZ", ...]
 ```
 It is a flat `[String]` array of ARNs — no names. The Go code creates
 `Permission{Name: arn, ID: arn}` for each entry, so both fields are the ARN string.
@@ -166,18 +166,18 @@ entry in the ARN list it looks up a matching entry in the realtime list by ID, a
 replaces the ARN-as-name with the real display name. Entries that appear only in the
 realtime list are appended. This produces the enriched output:
 ```
-VU_PowerUserAccess (arn:aws:sso:::permissionSet/ssoins-.../ps-2f5c1ceaaf330741)
+ExamplePowerUser (arn:aws:sso:::permissionSet/ssoins-XXXX/ps-YYYY)
 ```
 
 **How `--role` matching works:** When `--role` is provided and realtime is working,
 `resolveByIDOrName` checks the merged list by exact ARN match or
-`strings.EqualFold(name, input)`. So `--role VU_PowerUserAccess` resolves correctly.
+`strings.EqualFold(name, input)`. So `--role ExamplePowerUser` resolves correctly.
 When realtime is broken and only ARNs are available, `--role poweruser` matches
 nothing and is passed through verbatim, which causes `validateRequest` to fail.
 
 **Workaround:** Fix the cache (pitfall #5), or use the full ARN:
 ```sh
-awsup request --role arn:aws:sso:::permissionSet/ssoins-.../ps-2f5c1ceaaf330741 ...
+awsup request --role arn:aws:sso:::permissionSet/ssoins-XXXX/ps-YYYY ...
 ```
 
 ---

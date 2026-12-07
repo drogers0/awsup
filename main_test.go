@@ -228,7 +228,7 @@ func TestLooksLikeRawIDs(t *testing.T) {
 	}{
 		{"123456789012", "arn:aws:sso:::permissionSet/ssoins-abc/ps-xyz", true},
 		{"123456789012", "arn:", true},
-		{"123456789012", "VU_PowerUserAccess", false},
+		{"123456789012", "ExamplePowerUser", false},
 		{"123456789012", "", false},
 		{"12345678901", "arn:role", false},   // 11 digits
 		{"1234567890123", "arn:role", false}, // 13 digits
@@ -841,8 +841,8 @@ func TestConcurrentSubscription_LaunchedBeforePolicyGetReturns(t *testing.T) {
 	getRealtimeEntitlements = func(ctx context.Context, c *appsync.Client, uid string, gids []string) (*policy.Policy, error) {
 		mockEntered <- struct{}{}
 		return &policy.Policy{
-			Accounts:    []policy.Account{{ID: "343084147688", Name: "VU-Research-ISIS-ScopeLab"}},
-			Permissions: []policy.Permission{{ID: "arn:aws:sso:::permissionSet/ssoins/ps-x", Name: "VU_PowerUserAccess"}},
+			Accounts:    []policy.Account{{ID: "123456789012", Name: "ExampleAccount"}},
+			Permissions: []policy.Permission{{ID: "arn:aws:sso:::permissionSet/ssoins/ps-x", Name: "ExamplePowerUser"}},
 		}, nil
 	}
 
@@ -875,7 +875,7 @@ func TestConcurrentSubscription_LaunchedBeforePolicyGetReturns(t *testing.T) {
 	defer srv.Close()
 
 	err := requestOrchestrator(context.Background(), orchestratorTestCfg(srv.URL), orchestratorTestTokens(),
-		orchestratorTestFlags("VU-Research-ISIS-ScopeLab", "VU_PowerUserAccess"))
+		orchestratorTestFlags("ExampleAccount", "ExamplePowerUser"))
 	if err != nil {
 		t.Fatalf("orchestrator returned unexpected error: %v", err)
 	}
@@ -906,7 +906,7 @@ func TestConcurrentSubscription_CancelledForGroupPolicyUser(t *testing.T) {
 			writeAppsyncJSON(w, map[string]any{"data": map[string]any{
 				"getUserPolicy": map[string]any{"id": "u1", "username": "user@example.com",
 					"policy": map[string]any{
-						"accounts":    []map[string]any{{"id": "343084147688", "name": "PolicyAccount"}},
+						"accounts":    []map[string]any{{"id": "123456789012", "name": "PolicyAccount"}},
 						"permissions": []map[string]any{{"id": "arn:perm", "name": "PolicyRole"}},
 					}}}})
 		case bytes.Contains(body, []byte("ValidateRequest")):
@@ -1013,7 +1013,7 @@ func TestConcurrentSubscription_TransportFailureCancelsGoroutine(t *testing.T) {
 	defer srv.Close()
 
 	err := requestOrchestrator(context.Background(), orchestratorTestCfg(srv.URL), orchestratorTestTokens(),
-		orchestratorTestFlags("VU-Research-ISIS-ScopeLab", "VU_PowerUserAccess"))
+		orchestratorTestFlags("ExampleAccount", "ExamplePowerUser"))
 	if err == nil {
 		t.Fatal("expected transport error to be returned, got nil (would have been os.Exit today)")
 	}

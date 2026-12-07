@@ -80,7 +80,7 @@ func TestParseTokenClaims_Valid(t *testing.T) {
 		"email":            "david@example.com",
 		"userId":           "user-999",
 		"groupIds":         "grp-a, grp-b,,",
-		"cognito:username": "idc_david",
+		"cognito:username": "idc_user",
 		"exp":              float64(exp),
 	}
 	jwt, err := makeJWT(payload)
@@ -98,7 +98,7 @@ func TestParseTokenClaims_Valid(t *testing.T) {
 	if tokens.Email != "david@example.com" {
 		t.Errorf("Email: got %q", tokens.Email)
 	}
-	if tokens.Username != "idc_david" {
+	if tokens.Username != "idc_user" {
 		t.Errorf("Username: got %q", tokens.Username)
 	}
 	// groupIds: "grp-a, grp-b,," → ["grp-a","grp-b"] (spaces trimmed, empty strings dropped)
